@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aguara</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css?v=8">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-icon">🦊</span>
+      <div class="brand-text">
+        <div class="brand-name">AGUARA</div>
+        <div class="brand-sub">POLYMARKET BTC PREDICTION</div>
+      </div>
+    </div>
+
+    <nav class="tabs" id="tabs">
+      <button class="tab active" data-tab="overview">Overview</button>
+      <button class="tab" data-tab="decisions">Decisions <span class="badge-live" id="decisions-live-badge">●</span></button>
+      <button class="tab" data-tab="oracle">Oracle</button>
+      <button class="tab" data-tab="positions">Positions</button>
+      <button class="tab" data-tab="learner">Learner</button>
+      <button class="tab" data-tab="history">History</button>
+    </nav>
+
+    <div class="topbar-right">
+      <span class="status-pill" id="status-pill">● connecting</span>
+      <span class="clock" id="clock">--:--:--</span>
+    </div>
+  </header>
+
+  <!-- KPI strip -->
+  <section class="kpi-strip">
+    <div class="kpi" data-tone="primary">
+      <div class="kpi-label">TOTAL P&L</div>
+      <div class="kpi-value" id="kpi-total-pnl">—</div>
+      <div class="kpi-sub" id="kpi-total-roi">—</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">P&L TODAY</div>
+      <div class="kpi-value" id="kpi-pnl-today">—</div>
+      <div class="kpi-sub" id="kpi-bets-today">—</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">WIN RATE</div>
+      <div class="kpi-value" id="kpi-winrate">—</div>
+      <div class="kpi-sub" id="kpi-winrate-today">—</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">RESOLVED</div>
+      <div class="kpi-value" id="kpi-resolved">—</div>
+      <div class="kpi-sub" id="kpi-pending">—</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">DECISIONS TODAY</div>
+      <div class="kpi-value" id="kpi-decisions">—</div>
+      <div class="kpi-sub">passes & bets</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">AT RISK</div>
+      <div class="kpi-value" id="kpi-at-risk">—</div>
+      <div class="kpi-sub">capital deployed</div>
+    </div>
+  </section>
+
+  <!-- Tab content -->
+  <main>
+    <!-- OVERVIEW -->
+    <section class="tab-panel active" data-panel="overview">
+      <div class="grid grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h3>RECENT P&L</h3>
+            <span class="card-sub">last 50 resolved bets</span>
+          </div>
+          <div class="card-body">
+            <canvas id="pnl-spark" height="180"></canvas>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h3>QUICK STATS</h3>
+            <span class="card-sub">all time</span>
+          </div>
+          <div class="card-body kv-list" id="overview-stats">
+            <div class="kv-row"><span>Total wagered</span><span>—</span></div>
+            <div class="kv-row"><span>Total bets</span><span>—</span></div>
+            <div class="kv-row"><span>Wins</span><span>—</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- DECISIONS -->
+    <section class="tab-panel" data-panel="decisions">
+      <div class="card card-wide">
+        <div class="card-header">
+          <h3>LIVE DECISION FEED</h3>
+          <span class="card-sub">every market evaluation, newest first</span>
+          <span class="card-sub-r" id="decisions-count">0 events</span>
+        </div>
+        <div class="card-body">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>TIME</th>
+                <th>MARKET</th>
+                <th>ACTION</th>
+                <th class="num">LR</th>
+                <th class="num">XGB</th>
+                <th class="num">ENS</th>
+                <th class="num">FAV</th>
+                <th class="num">STAKE</th>
+                <th>REASON</th>
+              </tr>
+            </thead>
+            <tbody id="decisions-tbody">
+              <tr><td colspan="9" class="empty">waiting for first decision…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ORACLE -->
+    <section class="tab-panel" data-panel="oracle">
+      <div class="grid grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h3>SYNTHETIC CHAINLINK DATA STREAM</h3>
+            <span class="card-sub">median of 6 exchanges</span>
+          </div>
+          <div class="card-body">
+            <div class="big-number" id="oracle-syn-price">—</div>
+            <div class="kv-list">
+              <div class="kv-row"><span>Sources OK</span><span id="oracle-syn-sources">—</span></div>
+              <div class="kv-row"><span>Spread</span><span id="oracle-syn-spread">—</span></div>
+              <div class="kv-row"><span>Updated</span><span id="oracle-syn-updated">—</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h3>BINANCE vs SYNTHETIC</h3>
+            <span class="card-sub">basis-point deviation</span>
+          </div>
+          <div class="card-body">
+            <div class="big-number" id="oracle-binance-price">—</div>
+            <div class="oracle-deviation" id="oracle-deviation">—</div>
+            <div class="kv-list">
+              <div class="kv-row"><span>On-chain CL (aux)</span><span id="oracle-onchain-price">—</span></div>
+              <div class="kv-row"><span>On-chain age</span><span id="oracle-onchain-age">—</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card card-wide">
+        <div class="card-header">
+          <h3>PRICE TIME SERIES</h3>
+          <span class="card-sub">synthetic CL · Binance · on-chain CL · Polymarket favorite (right axis)</span>
+          <span class="card-sub-r" id="oracle-history-status">collecting…</span>
+        </div>
+        <div class="card-body">
+          <canvas id="oracle-chart" height="280"></canvas>
+        </div>
+      </div>
+
+      <div class="card card-wide">
+        <div class="card-header">
+          <h3>EXCHANGES</h3>
+          <span class="card-sub">individual sources feeding the synthetic median</span>
+        </div>
+        <div class="card-body">
+          <div class="exchange-grid" id="exchange-grid">
+            <div class="empty">loading exchanges…</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- POSITIONS -->
+    <section class="tab-panel" data-panel="positions">
+      <div class="card card-wide">
+        <div class="card-header">
+          <h3>RECENT BETS</h3>
+          <span class="card-sub">open, filled and resolved</span>
+        </div>
+        <div class="card-body">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>TIME</th>
+                <th>SLUG</th>
+                <th>COIN</th>
+                <th>DUR</th>
+                <th class="num">PRED</th>
+                <th class="num">PRICE</th>
+                <th class="num">STAKE</th>
+                <th>SIDE</th>
+                <th>STATUS</th>
+                <th class="num">P&L</th>
+              </tr>
+            </thead>
+            <tbody id="positions-tbody">
+              <tr><td colspan="10" class="empty">no bets yet</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- LEARNER -->
+    <section class="tab-panel" data-panel="learner">
+      <div class="grid grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h3>BANDIT TIERS</h3>
+            <span class="card-sub">Thompson sampling per confidence range</span>
+          </div>
+          <div class="card-body">
+            <table class="data-table">
+              <thead><tr><th>RANGE</th><th class="num">TRIALS</th><th class="num">WIN RATE</th><th class="num">α / β</th></tr></thead>
+              <tbody id="bandit-tbody">
+                <tr><td colspan="4" class="empty">no trials yet</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h3>KELLY STATE</h3>
+            <span class="card-sub">rolling calibration window</span>
+          </div>
+          <div class="card-body kv-list" id="kelly-stats">
+            <div class="kv-row"><span>Calibration ratio</span><span>—</span></div>
+            <div class="kv-row"><span>Rolling accuracy</span><span>—</span></div>
+            <div class="kv-row"><span>Rolling Brier</span><span>—</span></div>
+            <div class="kv-row"><span>Window samples</span><span>—</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- HISTORY -->
+    <section class="tab-panel" data-panel="history">
+      <div class="card card-wide">
+        <div class="card-header">
+          <h3>AUDIT LOG</h3>
+          <span class="card-sub">all system events</span>
+        </div>
+        <div class="card-body">
+          <table class="data-table">
+            <thead>
+              <tr><th>TIME</th><th>LEVEL</th><th>EVENT</th><th>PAYLOAD</th></tr>
+            </thead>
+            <tbody id="history-tbody">
+              <tr><td colspan="4" class="empty">no events yet</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js?v=8"></script>
+</body>
+</html>

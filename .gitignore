@@ -1,0 +1,58 @@
+# ── Python ──────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ── Virtual envs ────────────────────────────────────────
+venv/
+.venv/
+env/
+.env
+
+# ── Editor / OS ─────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# ── Streamlit (legacy, no longer used) ──────────────────
+.streamlit/
+
+# ── Runtime data (regenerated on each run) ──────────────
+data/live_state.sqlite
+data/live_state.sqlite-journal
+data/polymarket_lag_log.parquet
+data/oracle_history*.parquet
+
+# ── Large historical data dumps ─────────────────────────
+# These are 30-300GB. Don't commit; document how to generate them in README.
+backtest_standalone/backtest_standalone/data/raw/
+backtest_standalone/backtest_standalone/data/binance/
+backtest_standalone/backtest_standalone/data/chainlink/
+backtest_standalone/backtest_standalone/data/features_*.parquet
+backtest_standalone/backtest_standalone/__pycache__/
+backtest_standalone/backtest_standalone/results/*.pkl
+backtest_standalone/backtest_standalone/results/features_*.parquet
+
+# ── Trained models (binary blobs, regenerable) ──────────
+data/models/*.json
+data/models/*.pkl
+
+# ── Claude / agents internals (per-machine state) ───────
+.claude/
+memory/
+# Keep .agents/ shared protocol files but exclude per-session output
+subagents/
+
+# ── Local logs ──────────────────────────────────────────
+*.log
+logs/

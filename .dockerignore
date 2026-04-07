@@ -1,0 +1,24 @@
+# Don't bake giant historical data into the image
+backtest_standalone/backtest_standalone/data/raw/
+backtest_standalone/backtest_standalone/data/binance/
+backtest_standalone/backtest_standalone/data/chainlink/
+backtest_standalone/backtest_standalone/data/features_*.parquet
+backtest_standalone/backtest_standalone/__pycache__/
+
+# Local runtime / dev junk
+data/live_state.sqlite
+data/live_state.sqlite-journal
+data/polymarket_lag_log.parquet
+.streamlit/
+.claude/
+.git/
+venv/
+.venv/
+__pycache__/
+*.pyc
+.vscode/
+.idea/
+*.log
+logs/
+memory/
+subagents/

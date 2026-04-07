@@ -1,0 +1,50 @@
+services:
+  # Dashboard backend (FastAPI + static dashboard)
+  api:
+    build: .
+    image: aguara:latest
+    container_name: aguara-api
+    restart: unless-stopped
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./data:/app/data
+      - ./reports:/app/reports
+    command: ["python", "-m", "src.api.server"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Live paper trader (model + heuristic, online learners, retrainer)
+  trader:
+    build: .
+    image: aguara:latest
+    container_name: aguara-trader
+    restart: unless-stopped
+    depends_on:
+      - api
+    volumes:
+      - ./data:/app/data
+      - ./reports:/app/reports
+    command:
+      - "python"
+      - "-m"
+      - "src.live.paper_trader"
+      - "--coins"
+      - "btc"
+      - "--durations"
+      - "5m"
+      - "--poll"
+      - "1.5"
+
+  # Polymarket vs synthetic-CL lag observer (research data collector)
+  observer:
+    build: .
+    image: aguara:latest
+    container_name: aguara-observer
+    restart: unless-stopped
+    volumes:
+      - ./data:/app/data
+    command: ["python", "-m", "src.live.polymarket_observer"]
