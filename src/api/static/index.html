@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/styles.css?v=8">
+  <link rel="stylesheet" href="/static/styles.css?v=9">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </head>
 <body>
@@ -22,6 +22,7 @@
 
     <nav class="tabs" id="tabs">
       <button class="tab active" data-tab="overview">Overview</button>
+      <button class="tab" data-tab="variants">Variants</button>
       <button class="tab" data-tab="decisions">Decisions <span class="badge-live" id="decisions-live-badge">●</span></button>
       <button class="tab" data-tab="oracle">Oracle</button>
       <button class="tab" data-tab="positions">Positions</button>
@@ -97,6 +98,21 @@
       </div>
     </section>
 
+    <!-- VARIANTS (A/B comparison) -->
+    <section class="tab-panel" data-panel="variants">
+      <div class="card card-wide">
+        <div class="card-header">
+          <h3>STRATEGY VARIANTS — A/B COMPARISON</h3>
+          <span class="card-sub">side-by-side performance of each running variant</span>
+        </div>
+        <div class="card-body">
+          <div id="variants-grid" class="variants-grid">
+            <div class="empty">no variant data yet…</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- DECISIONS -->
     <section class="tab-panel" data-panel="decisions">
       <div class="card card-wide">
@@ -110,6 +126,7 @@
             <thead>
               <tr>
                 <th>TIME</th>
+                <th>VARIANT</th>
                 <th>MARKET</th>
                 <th>ACTION</th>
                 <th class="num">LR</th>
@@ -121,7 +138,7 @@
               </tr>
             </thead>
             <tbody id="decisions-tbody">
-              <tr><td colspan="9" class="empty">waiting for first decision…</td></tr>
+              <tr><td colspan="10" class="empty">waiting for first decision…</td></tr>
             </tbody>
           </table>
         </div>
@@ -269,6 +286,6 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=8"></script>
+  <script src="/static/app.js?v=9"></script>
 </body>
 </html>

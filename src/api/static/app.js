@@ -198,7 +198,7 @@ async function refreshDecisions() {
 
   const tbody = document.getElementById("decisions-tbody");
   if (state.decisions.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="9" class="empty">waiting for first decision…</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="10" class="empty">waiting for first decision…</td></tr>';
     return;
   }
 
@@ -211,9 +211,13 @@ async function refreshDecisions() {
     const isNew = !prevSeen.has(row.id) && prevSeen.size > 0;
     const action = (row.action || "?").replace("_", " ");
     const stake = row.stake ? `$${row.stake.toFixed(0)}` : "—";
+    const variant = row.variant || "legacy";
+    const vColor = VARIANT_COLORS[variant] || VARIANT_COLORS.unknown;
+    const variantPill = `<span class="variant-pill" style="background:${vColor}22;color:${vColor};border-color:${vColor}66;">${variant.slice(0,4).toUpperCase()}</span>`;
     return `
       <tr class="${isNew ? "fade-in" : ""}">
         <td class="dim">${fmtTime(row.ts_ms)}</td>
+        <td>${variantPill}</td>
         <td><span class="dim">${row.coin || "?"}/${row.duration || "?"}</span> ${(row.slug || "").slice(-10)}</td>
         <td><span class="action ${row.action || ""}">${action}</span></td>
         <td class="num">${(row.lr_p ?? 0).toFixed(3)}</td>
@@ -287,6 +291,81 @@ async function refreshOracle() {
           <div class="exchange-name">${ex}</div>
           <div class="exchange-price">$${price.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</div>
           <div class="exchange-dev ${devClass}">${dev >= 0 ? "+" : ""}${dev.toFixed(1)} bps</div>
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+// ── Variants (A/B comparison) ────────────────────────────────────
+
+const VARIANT_COLORS = {
+  conservative: "#1447e6",
+  aggressive:   "#facc15",
+  legacy:       "#a1a1a1",
+  unknown:      "#5a6878",
+};
+
+async function refreshVariants() {
+  const d = await api("/api/variants");
+  if (!d || !d.ok) return;
+  const grid = document.getElementById("variants-grid");
+  if (!d.variants || d.variants.length === 0) {
+    grid.innerHTML = '<div class="empty">no variant data yet…</div>';
+    return;
+  }
+
+  const fmt = fmtDollar;
+  grid.innerHTML = d.variants.map(v => {
+    const color = VARIANT_COLORS[v.variant] || VARIANT_COLORS.unknown;
+    const pnlClass = classFor(v.pnl);
+    const wrClass = v.win_rate >= 0.5 ? "pos" : (v.bets_resolved > 0 ? "neg" : "dim");
+
+    // By-action breakdown
+    const actions = v.decisions_by_action || {};
+    const actionRows = Object.entries(actions).sort((a,b) => b[1]-a[1]).map(([a, n]) =>
+      `<div class="kv-row"><span>${a.replace("_", " ")}</span><span>${n}</span></div>`
+    ).join("");
+
+    // By-strategy breakdown (model vs heuristic)
+    const strats = v.by_strategy || {};
+    const stratRows = Object.entries(strats).map(([k, s]) => {
+      const wr = s.n > 0 ? (s.wins / s.n * 100).toFixed(0) + "%" : "—";
+      const sPnlCls = classFor(s.pnl);
+      return `<div class="kv-row"><span>${k}</span><span>${s.n} bets · ${wr} WR · <span class="${sPnlCls}">${fmt(s.pnl)}</span></span></div>`;
+    }).join("");
+
+    return `
+      <div class="variant-card" style="border-left: 4px solid ${color};">
+        <div class="variant-header">
+          <span class="variant-name" style="color:${color};">${v.variant.toUpperCase()}</span>
+          <span class="variant-status ${pnlClass}">${fmt(v.pnl)}</span>
+        </div>
+        <div class="variant-kpis">
+          <div class="variant-kpi">
+            <div class="variant-kpi-label">ROI</div>
+            <div class="variant-kpi-value ${classFor(v.roi)}">${v.roi >= 0 ? "+" : ""}${v.roi.toFixed(1)}%</div>
+          </div>
+          <div class="variant-kpi">
+            <div class="variant-kpi-label">Win rate</div>
+            <div class="variant-kpi-value ${wrClass}">${(v.win_rate * 100).toFixed(1)}%</div>
+          </div>
+          <div class="variant-kpi">
+            <div class="variant-kpi-label">Bets</div>
+            <div class="variant-kpi-value">${v.bets_resolved}<span class="dim" style="font-size:0.7em;"> / ${v.bets_pending}p</span></div>
+          </div>
+          <div class="variant-kpi">
+            <div class="variant-kpi-label">Wagered</div>
+            <div class="variant-kpi-value">${fmt(v.wagered)}</div>
+          </div>
+        </div>
+        <div class="variant-section">
+          <div class="variant-section-label">DECISIONS (${v.decisions_total})</div>
+          <div class="kv-list">${actionRows || '<div class="dim" style="font-size:0.75rem;">no decisions yet</div>'}</div>
+        </div>
+        <div class="variant-section">
+          <div class="variant-section-label">BY STRATEGY</div>
+          <div class="kv-list">${stratRows || '<div class="dim" style="font-size:0.75rem;">no resolved bets yet</div>'}</div>
         </div>
       </div>
     `;
@@ -637,6 +716,7 @@ async function refreshHistory() {
 function startPolling() {
   refreshOverview(); setInterval(refreshOverview, POLL_INTERVALS.overview);
   refreshDecisions(); setInterval(refreshDecisions, POLL_INTERVALS.decisions);
+  refreshVariants(); setInterval(refreshVariants, 3000);
   refreshOracle(); setInterval(refreshOracle, POLL_INTERVALS.oracle);
   refreshOracleHistory(); setInterval(refreshOracleHistory, POLL_INTERVALS.oracle_history);
   refreshPositions(); setInterval(refreshPositions, POLL_INTERVALS.positions);

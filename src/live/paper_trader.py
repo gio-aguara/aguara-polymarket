@@ -64,12 +64,35 @@ def calc_pnl(stake: float, fav_prob: float, fav_won: bool) -> float:
     return (stake * (1 / fav_prob - 1) - fee) if fav_won else (-stake - fee)
 
 
+VARIANT_PRESETS = {
+    "conservative": {
+        # Original tighter config — bet rarely, only on strong edges
+        "kelly": {"base_stake": 50.0, "max_stake": 150.0, "min_stake": 10.0,
+                  "kelly_fraction": 0.10, "min_edge": 0.005},
+        "bandit_threshold": 0.45,
+        "gate_offset": -0.10,           # subtract from saved thresholds
+        "heuristic_min_bps": 15,
+        "heuristic_flat_fallback": False,
+    },
+    "aggressive": {
+        # Loose config — bet often, accept low edges, feed the learners fast
+        "kelly": {"base_stake": 50.0, "max_stake": 200.0, "min_stake": 8.0,
+                  "kelly_fraction": 0.15, "min_edge": 0.002},
+        "bandit_threshold": 0.40,
+        "gate_offset": -0.16,
+        "heuristic_min_bps": 5,
+        "heuristic_flat_fallback": True,
+    },
+}
+
+
 @dataclass
 class PaperTrader:
     coins: list[str] = field(default_factory=lambda: ["btc"])
     durations: list[str] = field(default_factory=lambda: ["5m"])
     poll_interval_s: float = 2.0
     discovery_interval_s: float = 10.0
+    variant: str = "aggressive"
 
     def __post_init__(self) -> None:
         self.polymarket = PolymarketClient()
@@ -89,14 +112,15 @@ class PaperTrader:
         self.xgb_model = None
         self.retrainer: RetrainScheduler | None = None  # set in load_models()
 
-        # Learning-phase config: small stakes, permissive bandit, lots of bets
-        # to feed the online learners. Tighten after we have ~500 outcomes.
-        self.kelly = KellySizer(
-            base_stake=50.0, max_stake=150.0, min_stake=10.0,
-            kelly_fraction=0.10, min_edge=0.005,
-        )
+        # Resolve preset config based on the variant
+        cfg = VARIANT_PRESETS.get(self.variant, VARIANT_PRESETS["aggressive"])
+        self._cfg = cfg
+        logger.info(f"PaperTrader variant: {self.variant}  config: {cfg}")
+
+        self.kelly = KellySizer(**cfg["kelly"])
         self.bandit = BanditSelector(
-            n_tiers=5, min_prob=0.5, max_prob=1.0, threshold=0.45,
+            n_tiers=5, min_prob=0.5, max_prob=1.0,
+            threshold=cfg["bandit_threshold"],
         )
         self.liquidity = LiquiditySizer(
             max_depth_consumption=0.30, depth_buffer=0.7,
@@ -134,11 +158,10 @@ class PaperTrader:
             self.thresholds = {"xgb_t60": 0.6, "lr_t75_cond": 0.6}
             logger.warning(f"Thresholds not found, using defaults: {self.thresholds}")
 
-        # LEARNING-PHASE OVERRIDE: loosen the dual-model gate so the system
-        # actually places bets and accumulates outcomes for the online learners.
-        # Tighten back to the trained percentiles after ~500 bets.
-        loose_xgb = max(0.50, self.thresholds.get("xgb_t60", 0.6) - 0.10)
-        loose_lr = max(0.50, self.thresholds.get("lr_t75_cond", 0.6) - 0.10)
+        # Variant-specific dual-model gate offset
+        offset = self._cfg.get("gate_offset", -0.10)
+        loose_xgb = max(0.45, self.thresholds.get("xgb_t60", 0.6) + offset)
+        loose_lr = max(0.45, self.thresholds.get("lr_t75_cond", 0.6) + offset)
         self.thresholds = {
             "xgb_t60": loose_xgb,
             "lr_t75_cond": loose_lr,
@@ -283,6 +306,7 @@ class PaperTrader:
             stake=stake,
             side=side,
             features={
+                "strategy_variant": self.variant,
                 "strategy": "heuristic",
                 "lr_p": lr_p, "xgb_p": xgb_p, "ens_p": ens_p,
                 "reason": heur["reason"],
@@ -313,6 +337,7 @@ class PaperTrader:
         self.state.log("info", "decision", {
             "slug": session.market.slug, "coin": session.market.coin,
             "duration": session.market.duration,
+            "variant": self.variant,
             "lr_p": round(lr_p, 4), "xgb_p": round(xgb_p, 4),
             "ens_p": round(ens_p, 4),
             "fav_prob": round(market_price, 4),
@@ -371,24 +396,37 @@ class PaperTrader:
         bps_60 = abs(spot_60) * 10_000
         bps_300 = abs(spot_300) * 10_000
 
-        # Decision rules (conservative)
-        if not agreement:
+        # Variant-specific thresholds
+        min_bps = self._cfg.get("heuristic_min_bps", 15)
+        flat_fallback = self._cfg.get("heuristic_flat_fallback", False)
+        # Tolerate disagreement only when momentum is essentially noise
+        disagree_tolerance = 3 if flat_fallback else min_bps
+
+        if not agreement and bps_60 >= disagree_tolerance:
             return {
                 "action": "skip_heuristic",
                 "reason": f"binance disagrees: spot_60={spot_60*10000:+.0f}bps, fav_is_up={fav_is_up}",
             }
-        if bps_60 < 15:
+        if bps_60 < min_bps:
+            if flat_fallback and market_price >= 0.55:
+                confidence = max(0.55, market_price)
+                return {
+                    "action": "bet_heuristic",
+                    "side": "Up" if fav_is_up else "Down",
+                    "stake": 15.0,
+                    "predicted_prob": round(confidence, 4),
+                    "reason": f"flat day, follow market favorite ({market_price:.3f})",
+                }
             return {
                 "action": "skip_heuristic",
-                "reason": f"momentum too small: |spot_60|={bps_60:.0f}bps < 15bps",
+                "reason": f"momentum too small: |spot_60|={bps_60:.0f}bps < {min_bps}bps",
             }
 
         # Convert magnitude → confidence (clamped 0.55..0.85)
-        # 15 bps = 0.55, 60 bps = 0.85
-        confidence = 0.55 + min(0.30, (bps_60 - 15) / 150.0)
+        confidence = 0.55 + min(0.30, (bps_60 - min_bps) / 150.0)
 
         # Stake size: small for the learning phase
-        stake = 25.0 + min(75.0, (bps_60 - 15) * 1.5)
+        stake = 20.0 + min(80.0, bps_60 * 1.5)
 
         return {
             "action": "bet_heuristic",
@@ -506,6 +544,7 @@ class PaperTrader:
             self.state.log("info", "decision", {
                 "slug": session.market.slug, "coin": session.market.coin,
                 "duration": session.market.duration,
+                "variant": self.variant,
                 "lr_p": round(lr_p, 4), "xgb_p": round(xgb_p, 4),
                 "ens_p": round(ens_p, 4),
                 "fav_prob": round(market_price, 4),
@@ -520,6 +559,7 @@ class PaperTrader:
             p = {
                 "slug": session.market.slug, "coin": session.market.coin,
                 "duration": session.market.duration,
+                "variant": self.variant,
                 "lr_p": round(lr_p, 4), "xgb_p": round(xgb_p, 4),
                 "ens_p": round(ens_p, 4),
                 "fav_prob": round(market_price, 4),
@@ -595,6 +635,8 @@ class PaperTrader:
             stake=adj.capped_stake,
             side=side,
             features={
+                "strategy_variant": self.variant,
+                "strategy": "model",
                 "lr_p": lr_p, "xgb_p": xgb_p, "ens_p": ens_p,
                 "depth_consumed": adj.depth_consumed_pct,
                 "entry_binance_price": entry_binance,
@@ -627,6 +669,7 @@ class PaperTrader:
         self.state.log("info", "decision", {
             "slug": session.market.slug, "coin": session.market.coin,
             "duration": session.market.duration,
+            "variant": self.variant,
             "lr_p": round(lr_p, 4), "xgb_p": round(xgb_p, 4),
             "ens_p": round(ens_p, 4),
             "fav_prob": round(market_price, 4),
@@ -733,8 +776,8 @@ class PaperTrader:
                 logger.warning(f"Retrainer add_outcome failed: {e}")
 
         # Persist state
-        self.state.save_learner_state("bandit", {"stats": self.bandit.get_stats()})
-        self.state.save_learner_state("kelly", self.kelly.get_state())
+        self.state.save_learner_state(f"{self.variant}_bandit", {"stats": self.bandit.get_stats()})
+        self.state.save_learner_state(f"{self.variant}_kelly", self.kelly.get_state())
 
         session.state = SessionState.RESOLVED
         logger.info(
@@ -776,20 +819,35 @@ class PaperTrader:
         self.sessions.cleanup(now_ms, max_age_secs=1800)
 
     def recover_orphaned_bets(self) -> None:
-        """Find bets stuck in 'filled' status and recreate sessions so they can resolve."""
+        """Find bets stuck in 'filled' status and recreate sessions so they can resolve.
+
+        Filters by `strategy_variant` so each variant only recovers its own bets.
+        """
         try:
             import sqlite3
             import re
+            import json as _json
             conn = sqlite3.connect(STATE_DB)
             conn.row_factory = sqlite3.Row
             rows = conn.execute(
                 "SELECT id, market_slug, coin, duration, predicted_prob, "
-                "market_price, stake, side FROM bets WHERE status = 'filled'"
+                "market_price, stake, side, features_json FROM bets WHERE status = 'filled'"
             ).fetchall()
             conn.close()
 
             recovered = 0
             for r in rows:
+                # Variant filter: only recover bets that match this trader's variant.
+                # Bets without an explicit variant tag are treated as legacy and
+                # only recovered by the default 'aggressive' variant to avoid double-claim.
+                row_variant = "aggressive"
+                try:
+                    fj = _json.loads(r["features_json"]) if r["features_json"] else {}
+                    row_variant = fj.get("strategy_variant", "aggressive")
+                except Exception:
+                    pass
+                if row_variant != self.variant:
+                    continue
                 slug = r["market_slug"]
                 if slug in self.sessions.sessions:
                     continue
@@ -920,17 +978,23 @@ def main() -> None:
     parser.add_argument("--coins", nargs="+", default=["btc"])
     parser.add_argument("--durations", nargs="+", default=["5m"])
     parser.add_argument("--poll", type=float, default=2.0)
+    parser.add_argument(
+        "--variant", default="aggressive",
+        choices=list(VARIANT_PRESETS.keys()),
+        help="Strategy variant. Run multiple processes with different variants for A/B comparison.",
+    )
     args = parser.parse_args()
 
     logging.basicConfig(
         level=logging.INFO,
-        format="%(asctime)s %(levelname)s: %(message)s",
+        format=f"%(asctime)s [{args.variant}] %(levelname)s: %(message)s",
     )
 
     trader = PaperTrader(
         coins=args.coins,
         durations=args.durations,
         poll_interval_s=args.poll,
+        variant=args.variant,
     )
     trader.run()
 

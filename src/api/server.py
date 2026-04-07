@@ -327,20 +327,30 @@ def decisions(
 
 
 @app.get("/api/positions")
-def positions(limit: int = Query(50, ge=1, le=500)) -> dict:
-    """Recent bets — open and resolved."""
+def positions(
+    limit: int = Query(50, ge=1, le=500),
+    variant: str | None = Query(None),
+) -> dict:
+    """Recent bets — open and resolved. Optional variant filter."""
     if not LIVE_DB.exists():
         return {"ok": False, "positions": []}
 
     conn = _conn()
     try:
         rows = conn.execute(
-            "SELECT * FROM bets ORDER BY timestamp_ms DESC LIMIT ?", (limit,),
+            "SELECT * FROM bets ORDER BY timestamp_ms DESC LIMIT ?", (limit * 3 if variant else limit,),
         ).fetchall()
-        return {
-            "ok": True,
-            "positions": [_row_to_dict(r) for r in rows],
-        }
+        out = []
+        for r in rows:
+            d = _row_to_dict(r)
+            if variant:
+                row_variant = (d.get("features", {}) or {}).get("strategy_variant", "legacy")
+                if row_variant != variant:
+                    continue
+            out.append(d)
+            if len(out) >= limit:
+                break
+        return {"ok": True, "positions": out}
     finally:
         conn.close()
 
@@ -364,6 +374,102 @@ def oracle_history(minutes: int = Query(10, ge=1, le=60)) -> dict:
         "samples": samples,
         "n": len(samples),
     }
+
+
+@app.get("/api/variants")
+def variants() -> dict:
+    """Per-variant breakdown of bets, P&L, and decisions for A/B comparison."""
+    if not LIVE_DB.exists():
+        return {"ok": False, "variants": []}
+
+    conn = _conn()
+    try:
+        # Pull all bets and group by variant (variant is in features_json)
+        rows = conn.execute(
+            "SELECT id, status, stake, predicted_prob, market_price, "
+            "fav_won, realized_pnl, features_json, timestamp_ms "
+            "FROM bets ORDER BY id DESC LIMIT 5000"
+        ).fetchall()
+
+        from collections import defaultdict
+        buckets: dict[str, dict] = defaultdict(lambda: {
+            "bets_resolved": 0, "bets_pending": 0,
+            "wins": 0, "losses": 0,
+            "wagered": 0.0, "pnl": 0.0,
+            "by_strategy": defaultdict(lambda: {"n": 0, "wins": 0, "pnl": 0.0}),
+        })
+
+        for r in rows:
+            variant = "unknown"
+            strategy = "model"
+            try:
+                fj = json.loads(r["features_json"]) if r["features_json"] else {}
+                variant = fj.get("strategy_variant", "legacy")
+                strategy = fj.get("strategy", "model")
+            except Exception:
+                pass
+            b = buckets[variant]
+            if r["status"] == "resolved":
+                b["bets_resolved"] += 1
+                b["wagered"] += float(r["stake"] or 0)
+                b["pnl"] += float(r["realized_pnl"] or 0)
+                if r["fav_won"]:
+                    b["wins"] += 1
+                else:
+                    b["losses"] += 1
+                s = b["by_strategy"][strategy]
+                s["n"] += 1
+                s["pnl"] += float(r["realized_pnl"] or 0)
+                if r["fav_won"]:
+                    s["wins"] += 1
+            else:
+                b["bets_pending"] += 1
+
+        # Also count decisions per variant from the audit log (last 1000)
+        decision_rows = conn.execute(
+            "SELECT payload_json FROM audit_log WHERE event = 'decision' "
+            "ORDER BY id DESC LIMIT 1000"
+        ).fetchall()
+        decision_counts: dict[str, dict] = defaultdict(lambda: {"total": 0, "by_action": defaultdict(int)})
+        for r in decision_rows:
+            try:
+                p = json.loads(r["payload_json"])
+                v = p.get("variant", "legacy")
+                a = p.get("action", "unknown")
+                decision_counts[v]["total"] += 1
+                decision_counts[v]["by_action"][a] += 1
+            except Exception:
+                continue
+
+        out = []
+        all_variants = set(buckets.keys()) | set(decision_counts.keys())
+        for v in sorted(all_variants):
+            b = buckets.get(v, {})
+            d = decision_counts.get(v, {})
+            wagered = b.get("wagered", 0.0)
+            pnl = b.get("pnl", 0.0)
+            resolved = b.get("bets_resolved", 0)
+            wins = b.get("wins", 0)
+            losses = b.get("losses", 0)
+            by_strat = {k: dict(v2) for k, v2 in dict(b.get("by_strategy", {})).items()}
+            out.append({
+                "variant": v,
+                "bets_resolved": resolved,
+                "bets_pending": b.get("bets_pending", 0),
+                "wins": wins,
+                "losses": losses,
+                "win_rate": wins / max(1, resolved) if resolved > 0 else 0.0,
+                "wagered": wagered,
+                "pnl": pnl,
+                "roi": (pnl / wagered * 100) if wagered > 0 else 0.0,
+                "decisions_total": d.get("total", 0),
+                "decisions_by_action": dict(d.get("by_action", {})),
+                "by_strategy": by_strat,
+            })
+
+        return {"ok": True, "variants": out}
+    finally:
+        conn.close()
 
 
 @app.get("/api/learner")
