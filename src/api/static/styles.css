@@ -525,6 +525,17 @@ main {
   padding-bottom: 0.25rem;
   border-bottom: 1px solid var(--border);
 }
+.variant-description {
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  color: var(--foreground);
+  line-height: 1.45;
+  margin-bottom: 0.7rem;
+  padding: 0.6rem 0.7rem;
+  background: var(--card);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+}
 
 /* Variant pill (small label inside other tables) */
 .variant-pill {

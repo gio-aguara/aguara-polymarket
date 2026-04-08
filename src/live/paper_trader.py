@@ -66,21 +66,44 @@ def calc_pnl(stake: float, fav_prob: float, fav_won: bool) -> float:
 
 VARIANT_PRESETS = {
     "conservative": {
-        # Original tighter config — bet rarely, only on strong edges
-        "kelly": {"base_stake": 50.0, "max_stake": 150.0, "min_stake": 10.0,
+        "description": (
+            "Tight gates, only bets on strong edges. Quarter-Kelly stakes, "
+            "requires ≥15 bps Binance momentum for the heuristic to fire. "
+            "No flat-market fallback. Smallest sample but highest expected edge per bet."
+        ),
+        "kelly": {"base_stake": 100.0, "max_stake": 250.0, "min_stake": 25.0,
                   "kelly_fraction": 0.10, "min_edge": 0.005},
         "bandit_threshold": 0.45,
-        "gate_offset": -0.10,           # subtract from saved thresholds
+        "gate_offset": -0.10,
         "heuristic_min_bps": 15,
         "heuristic_flat_fallback": False,
     },
-    "aggressive": {
-        # Loose config — bet often, accept low edges, feed the learners fast
-        "kelly": {"base_stake": 50.0, "max_stake": 200.0, "min_stake": 8.0,
+    "moderate": {
+        "description": (
+            "Balanced — looser gates than conservative, accepts smaller edges, "
+            "and falls back to the favorite on flat days. Half-quarter Kelly. "
+            "Bets several times per hour. The 'sweet spot' for learning + earning."
+        ),
+        "kelly": {"base_stake": 100.0, "max_stake": 300.0, "min_stake": 20.0,
                   "kelly_fraction": 0.15, "min_edge": 0.002},
         "bandit_threshold": 0.40,
         "gate_offset": -0.16,
         "heuristic_min_bps": 5,
+        "heuristic_flat_fallback": True,
+    },
+    "super_aggressive": {
+        "description": (
+            "Maximum activity. Gates almost wide open, bandit threshold 0.35, "
+            "no minimum edge required, half-Kelly sizing, and the heuristic "
+            "fires on ANY measurable Binance move. Largest stakes — meant to "
+            "stress-test the strategy and accumulate data fast. Will likely "
+            "have a lower win rate but more learning value."
+        ),
+        "kelly": {"base_stake": 150.0, "max_stake": 500.0, "min_stake": 30.0,
+                  "kelly_fraction": 0.25, "min_edge": 0.000},
+        "bandit_threshold": 0.35,
+        "gate_offset": -0.22,
+        "heuristic_min_bps": 1,
         "heuristic_flat_fallback": True,
     },
 }
@@ -92,7 +115,7 @@ class PaperTrader:
     durations: list[str] = field(default_factory=lambda: ["5m"])
     poll_interval_s: float = 2.0
     discovery_interval_s: float = 10.0
-    variant: str = "aggressive"
+    variant: str = "moderate"
 
     def __post_init__(self) -> None:
         self.polymarket = PolymarketClient()
@@ -113,7 +136,7 @@ class PaperTrader:
         self.retrainer: RetrainScheduler | None = None  # set in load_models()
 
         # Resolve preset config based on the variant
-        cfg = VARIANT_PRESETS.get(self.variant, VARIANT_PRESETS["aggressive"])
+        cfg = VARIANT_PRESETS.get(self.variant, VARIANT_PRESETS["moderate"])
         self._cfg = cfg
         logger.info(f"PaperTrader variant: {self.variant}  config: {cfg}")
 
@@ -839,11 +862,11 @@ class PaperTrader:
             for r in rows:
                 # Variant filter: only recover bets that match this trader's variant.
                 # Bets without an explicit variant tag are treated as legacy and
-                # only recovered by the default 'aggressive' variant to avoid double-claim.
-                row_variant = "aggressive"
+                # only recovered by the default 'moderate' variant to avoid double-claim.
+                row_variant = "moderate"
                 try:
                     fj = _json.loads(r["features_json"]) if r["features_json"] else {}
-                    row_variant = fj.get("strategy_variant", "aggressive")
+                    row_variant = fj.get("strategy_variant", "moderate")
                 except Exception:
                     pass
                 if row_variant != self.variant:
@@ -979,7 +1002,7 @@ def main() -> None:
     parser.add_argument("--durations", nargs="+", default=["5m"])
     parser.add_argument("--poll", type=float, default=2.0)
     parser.add_argument(
-        "--variant", default="aggressive",
+        "--variant", default="moderate",
         choices=list(VARIANT_PRESETS.keys()),
         help="Strategy variant. Run multiple processes with different variants for A/B comparison.",
     )

@@ -173,26 +173,39 @@ class PolymarketClient:
             except ValueError:
                 end_ts = 0
 
-        # Parse clobTokenIds (JSON-encoded list as a string in some responses)
+        # Parse clobTokenIds (can be list or JSON string)
         clob_token_ids = m.get("clobTokenIds")
         if isinstance(clob_token_ids, str):
             try:
                 clob_token_ids = json.loads(clob_token_ids)
             except json.JSONDecodeError:
                 clob_token_ids = []
+        
         if not clob_token_ids or len(clob_token_ids) < 2:
-            return None
+            # Fallback to clobTokenId if available (for some markets)
+            single_id = m.get("clobTokenId")
+            if single_id:
+                clob_token_ids = [single_id, ""]
+            else:
+                return None
 
-        # Parse outcomePrices similarly
+        # Parse outcomePrices (can be list or JSON string)
         outcome_prices = m.get("outcomePrices")
         if isinstance(outcome_prices, str):
             try:
                 outcome_prices = json.loads(outcome_prices)
             except json.JSONDecodeError:
                 outcome_prices = []
-
-        up_price = float(outcome_prices[0]) if outcome_prices and len(outcome_prices) >= 1 else None
-        down_price = float(outcome_prices[1]) if outcome_prices and len(outcome_prices) >= 2 else None
+        
+        up_price = None
+        down_price = None
+        if outcome_prices:
+            try:
+                up_price = float(outcome_prices[0])
+                if len(outcome_prices) > 1:
+                    down_price = float(outcome_prices[1])
+            except (ValueError, TypeError, IndexError):
+                pass
 
         return Market(
             slug=slug,

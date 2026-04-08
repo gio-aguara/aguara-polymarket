@@ -376,6 +376,29 @@ def oracle_history(minutes: int = Query(10, ge=1, le=60)) -> dict:
     }
 
 
+@app.get("/api/variant-config")
+def variant_config() -> dict:
+    """Return the static config (description + knobs) for every defined variant.
+
+    The dashboard uses this to show what each variant is doing differently.
+    """
+    try:
+        from src.live.paper_trader import VARIANT_PRESETS
+        out = {}
+        for name, cfg in VARIANT_PRESETS.items():
+            out[name] = {
+                "description": cfg.get("description", ""),
+                "kelly": cfg.get("kelly", {}),
+                "bandit_threshold": cfg.get("bandit_threshold"),
+                "gate_offset": cfg.get("gate_offset"),
+                "heuristic_min_bps": cfg.get("heuristic_min_bps"),
+                "heuristic_flat_fallback": cfg.get("heuristic_flat_fallback"),
+            }
+        return {"ok": True, "variants": out}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
 @app.get("/api/variants")
 def variants() -> dict:
     """Per-variant breakdown of bets, P&L, and decisions for A/B comparison."""

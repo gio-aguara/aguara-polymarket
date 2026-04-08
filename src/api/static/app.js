@@ -300,34 +300,96 @@ async function refreshOracle() {
 // ── Variants (A/B comparison) ────────────────────────────────────
 
 const VARIANT_COLORS = {
-  conservative: "#1447e6",
-  aggressive:   "#facc15",
-  legacy:       "#a1a1a1",
-  unknown:      "#5a6878",
+  conservative:    "#1447e6",  // blue   — tight, careful
+  moderate:        "#facc15",  // yellow — balanced
+  super_aggressive:"#ff6568",  // red    — maximum activity
+  aggressive:      "#facc15",  // legacy alias
+  legacy:          "#a1a1a1",
+  unknown:         "#5a6878",
+  "pre-variant":   "#5a6878",
 };
 
+// Static config cached in-memory (refreshed every 60s)
+let variantConfigs = {};
+
+async function refreshVariantConfigs() {
+  const d = await api("/api/variant-config");
+  if (d && d.ok) variantConfigs = d.variants || {};
+}
+
+function variantConfigHTML(variantName) {
+  const c = variantConfigs[variantName];
+  if (!c) return '';
+  const k = c.kelly || {};
+  const lines = [
+    ['Kelly fraction',  (k.kelly_fraction ?? 0).toFixed(2)],
+    ['Base / max stake', `$${(k.base_stake ?? 0).toFixed(0)} / $${(k.max_stake ?? 0).toFixed(0)}`],
+    ['Min stake',       `$${(k.min_stake ?? 0).toFixed(0)}`],
+    ['Min edge',        `${((k.min_edge ?? 0)*100).toFixed(1)}%`],
+    ['Bandit threshold', (c.bandit_threshold ?? 0).toFixed(2)],
+    ['Gate offset',     (c.gate_offset ?? 0).toFixed(2)],
+    ['Heuristic min',   `${c.heuristic_min_bps ?? 0} bps`],
+    ['Flat fallback',   c.heuristic_flat_fallback ? 'yes' : 'no'],
+  ];
+  const rows = lines.map(([k2, v2]) =>
+    `<div class="kv-row"><span>${k2}</span><span>${v2}</span></div>`
+  ).join('');
+  return `
+    <div class="variant-section">
+      <div class="variant-section-label">CONFIG</div>
+      <div class="variant-description">${c.description || ''}</div>
+      <div class="kv-list">${rows}</div>
+    </div>
+  `;
+}
+
 async function refreshVariants() {
+  // Fetch config + live stats in parallel
+  await refreshVariantConfigs();
   const d = await api("/api/variants");
   if (!d || !d.ok) return;
   const grid = document.getElementById("variants-grid");
-  if (!d.variants || d.variants.length === 0) {
+
+  // Build a unified list: every defined variant + any unexpected ones from data
+  const definedVariants = Object.keys(variantConfigs);
+  const observedVariants = (d.variants || []).map(v => v.variant);
+  const allVariants = Array.from(new Set([...definedVariants, ...observedVariants]));
+
+  // Sort: conservative, moderate, super_aggressive first, then anything else
+  const order = ["conservative", "moderate", "super_aggressive"];
+  allVariants.sort((a, b) => {
+    const ai = order.indexOf(a);
+    const bi = order.indexOf(b);
+    if (ai === -1 && bi === -1) return a.localeCompare(b);
+    if (ai === -1) return 1;
+    if (bi === -1) return -1;
+    return ai - bi;
+  });
+
+  if (allVariants.length === 0) {
     grid.innerHTML = '<div class="empty">no variant data yet…</div>';
     return;
   }
 
+  const statsByVariant = {};
+  for (const v of (d.variants || [])) statsByVariant[v.variant] = v;
   const fmt = fmtDollar;
-  grid.innerHTML = d.variants.map(v => {
-    const color = VARIANT_COLORS[v.variant] || VARIANT_COLORS.unknown;
+
+  grid.innerHTML = allVariants.map(name => {
+    const v = statsByVariant[name] || {
+      variant: name, bets_resolved: 0, bets_pending: 0,
+      wins: 0, losses: 0, win_rate: 0, wagered: 0, pnl: 0, roi: 0,
+      decisions_total: 0, decisions_by_action: {}, by_strategy: {},
+    };
+    const color = VARIANT_COLORS[name] || VARIANT_COLORS.unknown;
     const pnlClass = classFor(v.pnl);
     const wrClass = v.win_rate >= 0.5 ? "pos" : (v.bets_resolved > 0 ? "neg" : "dim");
 
-    // By-action breakdown
     const actions = v.decisions_by_action || {};
     const actionRows = Object.entries(actions).sort((a,b) => b[1]-a[1]).map(([a, n]) =>
       `<div class="kv-row"><span>${a.replace("_", " ")}</span><span>${n}</span></div>`
     ).join("");
 
-    // By-strategy breakdown (model vs heuristic)
     const strats = v.by_strategy || {};
     const stratRows = Object.entries(strats).map(([k, s]) => {
       const wr = s.n > 0 ? (s.wins / s.n * 100).toFixed(0) + "%" : "—";
@@ -338,7 +400,7 @@ async function refreshVariants() {
     return `
       <div class="variant-card" style="border-left: 4px solid ${color};">
         <div class="variant-header">
-          <span class="variant-name" style="color:${color};">${v.variant.toUpperCase()}</span>
+          <span class="variant-name" style="color:${color};">${name.toUpperCase().replace("_", " ")}</span>
           <span class="variant-status ${pnlClass}">${fmt(v.pnl)}</span>
         </div>
         <div class="variant-kpis">
@@ -359,6 +421,7 @@ async function refreshVariants() {
             <div class="variant-kpi-value">${fmt(v.wagered)}</div>
           </div>
         </div>
+        ${variantConfigHTML(name)}
         <div class="variant-section">
           <div class="variant-section-label">DECISIONS (${v.decisions_total})</div>
           <div class="kv-list">${actionRows || '<div class="dim" style="font-size:0.75rem;">no decisions yet</div>'}</div>
