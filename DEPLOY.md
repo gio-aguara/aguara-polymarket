@@ -27,11 +27,15 @@ cd aguara-polymarket
 # 2. Create the runtime data directory (mounted into all containers)
 mkdir -p data/models reports
 
-# 3. Provide the trained model files (xgb_5m.json, lr_5m.pkl, thresholds_5m.json,
-#    feature_cols_5m.json) by either:
-#    a) copying them from your local machine: scp data/models/* server:.../data/models/
-#    b) regenerating them: docker compose run --rm trader python -m src.models.export_models --duration 5m
-#       (NOTE: requires the historical features parquet to also be present)
+# 3. The trained model files are in the repo (data/models/, ~2 MB total) so
+#    they're already there after `git clone`. Nothing extra to do.
+#
+#    Optional: the rolling retrainer wants `features_5m_enriched_v4.parquet`
+#    (~21 MB) at startup to bootstrap with historical data. Without it the
+#    retrainer just stays disabled and the trader runs fine on the static
+#    XGBoost loaded from data/models/. To enable retraining, scp the parquet:
+#      scp backtest_standalone/.../data/features_5m_enriched_v4.parquet \
+#          server:aguara-polymarket/backtest_standalone/.../data/
 
 # 4. Build and start everything
 docker compose build

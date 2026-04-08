@@ -43,9 +43,13 @@ backtest_standalone/backtest_standalone/__pycache__/
 backtest_standalone/backtest_standalone/results/*.pkl
 backtest_standalone/backtest_standalone/results/features_*.parquet
 
-# ── Trained models (binary blobs, regenerable) ──────────
-data/models/*.json
-data/models/*.pkl
+# ── Trained models ──────────────────────────────────────
+# These are small (~2 MB total) and required for the trader to start, so we
+# keep them in the repo. Regenerate with src/models/export_models.py if needed.
+# (Earlier this directory was gitignored — explicitly tracked now.)
+!data/models/
+!data/models/*.json
+!data/models/*.pkl
 
 # ── Claude / agents internals (per-machine state) ───────
 .claude/
